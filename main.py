@@ -12,11 +12,14 @@ degree tie-break and least-constraining-value ordering.
 import os
 
 
-def _propagate(n, cand, pairs, full):
+MAXV = [m.bit_length() - 1 for m in range(256)]
+BITS = [1 << k for k in range(9)]
+MINV = [(m & -m).bit_length() - 1 for m in range(256)]
+
+
+def _propagate(n, cand, pairs, full, dirty_r, dirty_c):
     """Propagate every constraint to a fixpoint. False on a contradiction."""
-    rr = (1 << n) - 1
-    dirty_r = rr
-    dirty_c = rr
+    sufbuf = [0] * n
     while True:
         # Rows: drop values already placed in the row, find hidden singles.
         while dirty_r:
@@ -42,25 +45,27 @@ def _propagate(n, cand, pairs, full):
                                 return False
                             cand[i] = nm
                             dirty_r |= lb
-                            dirty_c |= 1 << c
+                            dirty_c |= BITS[c]
+                if used.bit_count() == n:
+                    continue
             pre = 0
-            prefs = []
             for c in range(n):
-                prefs.append(pre)
-                pre |= cand[base + c]
+                m = cand[base + c]
+                sufbuf[c] = pre
+                pre |= m
             if pre != full:
                 return False
             suf = 0
             for c in range(n - 1, -1, -1):
                 m = cand[base + c]
-                hs = m & ~(prefs[c] | suf)
+                hs = m & ~(sufbuf[c] | suf)
                 if hs:
                     if hs & (hs - 1):
                         return False
                     if m != hs:
                         cand[base + c] = hs
                         dirty_r |= lb
-                        dirty_c |= 1 << c
+                        dirty_c |= BITS[c]
                 suf |= m
         # Columns: the same two rules.
         while dirty_c:
@@ -85,19 +90,21 @@ def _propagate(n, cand, pairs, full):
                                 return False
                             cand[i] = nm
                             dirty_c |= lb
-                            dirty_r |= 1 << r
+                            dirty_r |= BITS[r]
+                if used.bit_count() == n:
+                    continue
             pre = 0
-            prefs = []
             for r in range(n):
-                prefs.append(pre)
-                pre |= cand[r * n + c]
+                m = cand[r * n + c]
+                sufbuf[r] = pre
+                pre |= m
             if pre != full:
                 return False
             suf = 0
             for r in range(n - 1, -1, -1):
                 i = r * n + c
                 m = cand[i]
-                hs = m & ~(prefs[r] | suf)
+                hs = m & ~(sufbuf[r] | suf)
                 if hs:
                     if hs & (hs - 1):
                         return False
@@ -112,7 +119,7 @@ def _propagate(n, cand, pairs, full):
         for a, b in pairs:
             ma = cand[a]
             mb = cand[b]
-            hi = mb.bit_length() - 1
+            hi = MAXV[mb]
             nm = ma & ((1 << hi) - 1)
             if nm != ma:
                 if not nm:
@@ -121,7 +128,7 @@ def _propagate(n, cand, pairs, full):
                 dirty_r |= 1 << (a // n)
                 dirty_c |= 1 << (a % n)
                 changed = True
-            lo = (ma & -ma).bit_length() - 1
+            lo = MINV[ma]
             nm = mb & ~((1 << (lo + 1)) - 1)
             if nm != mb:
                 if not nm:
@@ -134,9 +141,9 @@ def _propagate(n, cand, pairs, full):
             return True
 
 
-def _search(n, cand, pairs, full, adj):
+def _search(n, cand, pairs, full, adj, dirty_r, dirty_c):
     """Depth-first search: propagate, branch on the most constrained cell."""
-    if not _propagate(n, cand, pairs, full):
+    if not _propagate(n, cand, pairs, full, dirty_r, dirty_c):
         return None
     best_cnt = n + 1
     for i in range(n * n):
@@ -183,7 +190,7 @@ def _search(n, cand, pairs, full, adj):
     for _, bit in vals:
         nxt = cand[:]
         nxt[best] = bit
-        res = _search(n, nxt, pairs, full, adj)
+        res = _search(n, nxt, pairs, full, adj, 1 << (best // n), 1 << (best % n))
         if res is not None:
             return res
     return None
@@ -194,7 +201,8 @@ def _solve_puzzle(n, cand, pairs):
     for a, b in pairs:
         adj[a].append(b)
         adj[b].append(a)
-    return _search(n, cand, pairs, (1 << n) - 1, adj)
+    rr = (1 << n) - 1
+    return _search(n, cand, pairs, rr, adj, rr, rr)
 
 
 def main():
